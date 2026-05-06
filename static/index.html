@@ -1,0 +1,1383 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TreeChat</title>
+<style>
+/* ===== Reset & Base ===== */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg-deep:    #0d1117;
+  --bg-dark:    #161b22;
+  --bg-panel:   #10161c;
+  --border:     #21303f;
+  --accent:     #4cc9f0;
+  --accent-dim: #2a6a80;
+  --text:       #c9d1d9;
+  --text-dim:   #8b949e;
+  --node-sys-fill:   #1e1040;
+  --node-sys-stroke: #9775c8;
+  --node-usr-fill:   #0f2133;
+  --node-usr-stroke: #4cc9f0;
+  --node-ast-fill:   #0e2218;
+  --node-ast-stroke: #3fb87a;
+  --node-sum-fill:   #231508;
+  --node-sum-stroke: #f8961e;
+  --warn: #f8961e;
+  --danger: #e63946;
+  --radius: 8px;
+  --shadow: 0 4px 16px rgba(0,0,0,.5);
+}
+
+html, body { height: 100%; overflow: hidden; }
+body {
+  font-family: 'Segoe UI', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', system-ui, sans-serif;
+  background: var(--bg-deep);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* ===== Layout ===== */
+#app { display: flex; flex-direction: column; height: 100vh; }
+
+/* ===== Top Bar ===== */
+#topbar {
+  display: flex; align-items: center; gap: 12px;
+  background: var(--bg-dark); border-bottom: 1px solid var(--border);
+  padding: 0 16px; height: 52px; flex-shrink: 0; z-index: 10;
+}
+.logo { font-size: 1.15em; font-weight: 700; color: var(--accent); white-space: nowrap; }
+.topbar-sep { width: 1px; height: 28px; background: var(--border); }
+.topbar-stretch { flex: 1; }
+
+/* Context monitor */
+.ctx-monitor { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 220px; }
+.ctx-label { font-size: 0.72em; color: var(--text-dim); white-space: nowrap; }
+.ctx-bar { width: 100%; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
+.ctx-fill { height: 100%; background: var(--accent); border-radius: 3px; transition: width .4s, background .4s; min-width: 2px; }
+.ctx-fill.warn   { background: var(--warn); }
+.ctx-fill.danger { background: var(--danger); }
+
+/* ===== Summary Banner ===== */
+#summary-banner {
+  display: none; align-items: center; gap: 10px;
+  background: #261c0e; border-bottom: 1px solid var(--node-sum-stroke);
+  padding: 8px 16px; font-size: 0.85em; flex-shrink: 0;
+}
+#summary-banner.visible { display: flex; }
+
+/* ===== Main Split ===== */
+#main { display: flex; flex: 1; overflow: hidden; }
+
+/* ===== Tree Panel ===== */
+#tree-panel {
+  display: flex; flex-direction: column; flex: 0 0 48%;
+  border-right: 1px solid var(--border); min-width: 260px; overflow: hidden;
+  background: var(--bg-panel);
+}
+#tree-toolbar {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 10px; border-bottom: 1px solid var(--border);
+  background: var(--bg-dark); flex-shrink: 0;
+}
+#tree-toolbar span.info { font-size: 0.75em; color: var(--text-dim); margin-left: auto; }
+#tree-container {
+  flex: 1; overflow: auto; position: relative; cursor: default;
+  background: var(--bg-panel);
+}
+#tree-svg { display: block; }
+
+/* ===== SVG Node Styles ===== */
+.edge-line { stroke: #1e2d3d; stroke-width: 1.5; fill: none; }
+.edge-on-path { stroke: var(--accent); stroke-width: 2.5; opacity: .85; }
+
+/* ===== Resizer ===== */
+#resizer {
+  width: 5px; flex-shrink: 0; background: var(--border);
+  cursor: col-resize; transition: background .2s;
+}
+#resizer:hover, #resizer.active { background: var(--accent); }
+
+/* ===== Chat Panel ===== */
+#chat-panel {
+  display: flex; flex-direction: column; flex: 1; min-width: 260px; overflow: hidden;
+  background: var(--bg-deep);
+}
+#chat-path {
+  flex: 1; overflow-y: auto; padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.msg-wrap { display: flex; flex-direction: column; }
+
+.msg {
+  padding: 10px 14px; border-radius: var(--radius); max-width: 88%;
+  line-height: 1.6; white-space: pre-wrap; word-break: break-word;
+  border: 1px solid transparent; font-size: 0.9em;
+}
+.msg.system    { background: var(--node-sys-fill); border-color: var(--node-sys-stroke); color: #cbbfdf; max-width: 100%; }
+.msg.user      { background: var(--node-usr-fill); border-color: var(--node-usr-stroke); color: #c5e4f5; align-self: flex-end; }
+.msg.assistant { background: var(--node-ast-fill); border-color: var(--node-ast-stroke); color: #b8e2cb; }
+.msg.summary   { background: var(--node-sum-fill); border-color: var(--node-sum-stroke); color: #f0d0a8; max-width: 100%; }
+.msg.disabled  { opacity: 0.38; }
+
+.msg-header {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 0.72em; color: var(--text-dim); margin-bottom: 5px;
+}
+.msg-toggle {
+  cursor: pointer; padding: 2px 7px; border-radius: 4px;
+  background: rgba(255,255,255,.08); border: none; color: inherit;
+  font-size: 0.9em; transition: background .15s;
+}
+.msg-toggle:hover { background: rgba(255,255,255,.18); }
+.msg-content { white-space: pre-wrap; word-break: break-word; }
+
+/* ===== Chat Input ===== */
+#chat-input-area {
+  border-top: 1px solid var(--border); padding: 10px 14px;
+  background: var(--bg-dark); flex-shrink: 0;
+}
+#chat-input {
+  width: 100%; background: var(--bg-deep); border: 1px solid var(--border);
+  color: var(--text); padding: 9px 12px; border-radius: var(--radius);
+  font-family: inherit; font-size: 0.9em; resize: none; min-height: 72px;
+  transition: border-color .2s;
+}
+#chat-input:focus { outline: none; border-color: var(--accent); }
+#chat-btns { display: flex; gap: 7px; margin-top: 8px; flex-wrap: wrap; }
+
+/* ===== Buttons ===== */
+button {
+  background: #1c2d3d; color: var(--text); border: 1px solid var(--border);
+  padding: 5px 12px; border-radius: 6px; cursor: pointer;
+  font-size: 0.82em; font-family: inherit; transition: background .15s, border-color .15s;
+  white-space: nowrap;
+}
+button:hover   { background: #243648; border-color: var(--accent-dim); }
+button:disabled { opacity: .4; cursor: not-allowed; }
+button.primary { background: var(--accent); color: var(--bg-deep); border-color: var(--accent); font-weight: 600; }
+button.primary:hover { background: #3ab4da; }
+button.danger  { background: #3a1216; border-color: var(--danger); color: #f4a0a5; }
+button.danger:hover  { background: #4e1820; }
+
+select {
+  background: #1c2d3d; color: var(--text); border: 1px solid var(--border);
+  padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 0.82em;
+  font-family: inherit;
+}
+select:focus { outline: none; border-color: var(--accent); }
+
+/* ===== Modals ===== */
+.modal {
+  position: fixed; inset: 0; background: rgba(0,0,0,.65);
+  display: flex; align-items: center; justify-content: center; z-index: 200;
+}
+.modal.hidden { display: none; }
+.modal-box {
+  background: var(--bg-dark); border: 1px solid var(--border);
+  border-radius: 12px; padding: 24px; width: 90%; max-width: 520px;
+  box-shadow: var(--shadow);
+}
+.modal-title { font-size: 1.05em; font-weight: 700; color: var(--accent); margin-bottom: 18px; }
+.form-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+.form-row label { font-size: 0.75em; color: var(--text-dim); }
+.form-row input, .form-row select, .form-row textarea {
+  background: var(--bg-deep); border: 1px solid var(--border);
+  color: var(--text); padding: 8px 10px; border-radius: 6px;
+  font-family: inherit; font-size: 0.88em;
+}
+.form-row input:focus, .form-row select:focus, .form-row textarea:focus {
+  outline: none; border-color: var(--accent);
+}
+.modal-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+
+/* ===== Context Menu ===== */
+#ctx-menu {
+  position: fixed; background: var(--bg-dark); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 4px 0; min-width: 170px; z-index: 300;
+  box-shadow: var(--shadow);
+}
+#ctx-menu.hidden { display: none; }
+.ctx-item {
+  padding: 8px 16px; cursor: pointer; font-size: 0.82em; white-space: nowrap;
+  transition: background .12s;
+}
+.ctx-item:hover { background: #243648; }
+.ctx-item.danger { color: #f48b90; }
+.ctx-sep { height: 1px; background: var(--border); margin: 3px 0; }
+
+/* ===== Streaming dot ===== */
+.dot-streaming {
+  display: inline-block; width: 7px; height: 7px;
+  background: var(--accent); border-radius: 50%;
+  animation: pulse 1s infinite;
+}
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.2} }
+
+/* ===== Empty states ===== */
+.empty-state {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  height: 100%; gap: 10px; color: var(--text-dim); pointer-events: none;
+}
+.empty-icon { font-size: 2.8em; }
+.empty-state h3 { color: #4a5568; }
+.empty-state p  { font-size: 0.85em; }
+
+/* Scrollbar styling */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--accent-dim); }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ===== Top Bar ===== -->
+  <header id="topbar">
+    <span class="logo">🌳 TreeChat</span>
+    <div class="topbar-sep"></div>
+    <button id="btn-new-conv">＋ 新規</button>
+    <select id="conv-select" style="max-width:180px">
+      <option value="">会話を選択…</option>
+    </select>
+    <button id="btn-del-conv" title="会話を削除">🗑</button>
+    <div class="topbar-stretch"></div>
+    <div class="ctx-monitor">
+      <span class="ctx-label" id="ctx-label">コンテキスト未使用</span>
+      <div class="ctx-bar"><div class="ctx-fill" id="ctx-fill" style="width:0"></div></div>
+    </div>
+    <div class="topbar-sep"></div>
+    <button id="btn-settings">⚙ 設定</button>
+  </header>
+
+  <!-- ===== Summary Banner ===== -->
+  <div id="summary-banner">
+    <span>💡 コンテキスト使用率が高くなっています — 要約ノードを作成しますか？</span>
+    <button id="btn-banner-summarize">要約を作成</button>
+    <button id="btn-banner-dismiss">後で</button>
+  </div>
+
+  <!-- ===== Main ===== -->
+  <div id="main">
+
+    <!-- Tree Panel -->
+    <div id="tree-panel">
+      <div id="tree-toolbar">
+        <button id="btn-zi" title="拡大">＋</button>
+        <button id="btn-zo" title="縮小">－</button>
+        <button id="btn-zf" title="全体表示">フィット</button>
+        <div style="width:1px;height:20px;background:var(--border);margin:0 2px;flex-shrink:0"></div>
+        <select id="layout-select" title="ツリーレイアウト">
+          <option value="natural">🌳 ナチュラル</option>
+          <option value="time">⏱ 時系列</option>
+        </select>
+        <select id="dir-select" title="表示方向">
+          <option value="top-down">↓ 上→下</option>
+          <option value="bottom-up">↑ 下→上</option>
+        </select>
+        <span class="info" id="tree-info"></span>
+      </div>
+      <div id="tree-container">
+        <!-- empty state -->
+        <div class="empty-state" id="tree-empty">
+          <div class="empty-icon">🌳</div>
+          <h3>TreeChat</h3>
+          <p>新規会話を作成してください</p>
+          <button class="primary" id="btn-new-conv-empty" style="pointer-events:all;margin-top:4px">＋ 新規会話</button>
+        </div>
+        <svg id="tree-svg" xmlns="http://www.w3.org/2000/svg" style="display:none">
+          <g id="tc" transform="translate(24,24)">
+            <g id="edges"></g>
+            <g id="nodes-g"></g>
+          </g>
+        </svg>
+      </div>
+    </div>
+
+    <!-- Resizer -->
+    <div id="resizer"></div>
+
+    <!-- Chat Panel -->
+    <div id="chat-panel">
+      <div id="chat-path">
+        <div class="empty-state" id="chat-empty">
+          <div class="empty-icon">💬</div>
+          <p>ツリーのノードを選択するか、新規会話を始めてください</p>
+        </div>
+      </div>
+      <div id="chat-input-area">
+        <textarea id="chat-input" placeholder="メッセージを入力… (Ctrl+Enter で送信)" rows="3"></textarea>
+        <div id="chat-btns">
+          <button class="primary" id="btn-send">送信</button>
+          <button id="btn-sys">システムプロンプト挿入</button>
+          <button id="btn-regen">再生成</button>
+          <button id="btn-sum">手動要約</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Modals ===== -->
+
+<!-- Settings -->
+<div id="modal-settings" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-title">⚙ 設定</div>
+    <div class="form-row">
+      <label>AIプロバイダー</label>
+      <select id="s-provider">
+        <option value="openai">OpenAI 互換</option>
+        <option value="ollama">Ollama</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <label>API ベース URL</label>
+      <input id="s-url" type="text" placeholder="https://api.openai.com/v1">
+    </div>
+    <div class="form-row" id="s-key-row">
+      <label>API キー</label>
+      <input id="s-key" type="password" placeholder="sk-…">
+    </div>
+    <div class="form-row">
+      <label>モデル名</label>
+      <input id="s-model" type="text" placeholder="gpt-4o-mini">
+    </div>
+    <div class="form-row">
+      <label>コンテキスト窓サイズ（トークン数）</label>
+      <input id="s-ctx" type="number" min="1000" step="1000" placeholder="128000">
+    </div>
+    <div class="form-row">
+      <label>要約を提案するしきい値（0.0 〜 1.0）</label>
+      <input id="s-thr" type="number" min="0" max="1" step="0.05" placeholder="0.7">
+    </div>
+    <div class="modal-btns">
+      <button id="btn-s-cancel">キャンセル</button>
+      <button class="primary" id="btn-s-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- New Conversation -->
+<div id="modal-new" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-title">＋ 新規会話</div>
+    <div class="form-row">
+      <label>会話名</label>
+      <input id="nc-name" type="text" placeholder="新しい会話">
+    </div>
+    <div class="form-row">
+      <label>システムプロンプト（省略可）</label>
+      <textarea id="nc-sys" rows="4" style="resize:vertical" placeholder="あなたは親切で有能なAIアシスタントです。"></textarea>
+    </div>
+    <div class="modal-btns">
+      <button id="btn-nc-cancel">キャンセル</button>
+      <button class="primary" id="btn-nc-create">作成</button>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Node -->
+<div id="modal-edit" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-title">✏ ノードを編集</div>
+    <div class="form-row">
+      <label id="edit-type-label">内容</label>
+      <textarea id="edit-content" rows="8" style="resize:vertical;width:100%"></textarea>
+    </div>
+    <div class="modal-btns">
+      <button id="btn-edit-cancel">キャンセル</button>
+      <button class="primary" id="btn-edit-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- Branch Node -->
+<div id="modal-branch" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-title">🌿 分岐を作成</div>
+    <p style="font-size:.82em;color:var(--text-dim);margin-bottom:12px">選択したノードの親から分岐します。新しいノードの内容を入力してください。</p>
+    <div class="form-row">
+      <label id="branch-type-label">内容</label>
+      <textarea id="branch-content" rows="5" style="resize:vertical;width:100%"></textarea>
+    </div>
+    <div class="form-row">
+      <label>ノードタイプ</label>
+      <select id="branch-type">
+        <option value="user">ユーザー</option>
+        <option value="system">システム</option>
+        <option value="assistant">アシスタント</option>
+        <option value="summary">要約</option>
+      </select>
+    </div>
+    <div class="modal-btns">
+      <button id="btn-branch-cancel">キャンセル</button>
+      <button class="primary" id="btn-branch-create">作成</button>
+    </div>
+  </div>
+</div>
+
+<!-- Context Menu -->
+<div id="ctx-menu" class="hidden">
+  <div class="ctx-item" id="ctx-select">📍 このパスを選択</div>
+  <div class="ctx-item" id="ctx-edit">✏ 内容を編集</div>
+  <div class="ctx-item" id="ctx-toggle">👁 有効 / 無効 切替</div>
+  <div class="ctx-item" id="ctx-branch">🌿 ここから分岐</div>
+  <div class="ctx-sep"></div>
+  <div class="ctx-item" id="ctx-summarize">📝 ここまでを要約</div>
+  <div class="ctx-item" id="ctx-regen-from">🔄 ここから再生成</div>
+  <div class="ctx-sep"></div>
+  <div class="ctx-item danger" id="ctx-delete">🗑 削除（子孫ごと）</div>
+</div>
+
+<script>
+/* ===========================================================
+   CONSTANTS
+   =========================================================== */
+const NW = 184, NH = 72, HGAP = 44, VGAP = 28;
+const STRIDE_X = NW + HGAP, STRIDE_Y = NH + VGAP;
+
+const TYPE_CFG = {
+  system:    { fill: '#1e1040', stroke: '#9775c8', label: 'SYS' },
+  user:      { fill: '#0f2133', stroke: '#4cc9f0', label: 'USR' },
+  assistant: { fill: '#0e2218', stroke: '#3fb87a', label: 'AST' },
+  summary:   { fill: '#231508', stroke: '#f8961e', label: 'SUM' },
+};
+
+/* ===========================================================
+   STATE
+   =========================================================== */
+let S = {
+  convs: [],
+  convId: null,
+  nodes: {},       // id → node
+  selId: null,     // selected node id
+  settings: {},
+  zoom: 1.0,
+  streaming: false,
+  bannerDismissed: false,
+  layoutMode: 'natural',   // 'natural' | 'time'
+  treeDir:    'top-down',  // 'top-down' | 'bottom-up'
+};
+
+/* ===========================================================
+   API HELPERS
+   =========================================================== */
+async function api(method, path, body) {
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  const r = await fetch('/api' + path, opts);
+  if (!r.ok) { const t = await r.text(); throw new Error(`API ${r.status}: ${t}`); }
+  return r.json();
+}
+const GET = p => api('GET', p);
+const POST = (p, b) => api('POST', p, b);
+const PUT = (p, b) => api('PUT', p, b);
+const DEL = p => api('DELETE', p);
+
+/* ===========================================================
+   TREE LAYOUT
+   =========================================================== */
+function buildTree(nodes) {
+  const map = {}, ch = {}, roots = [];
+  for (const n of nodes) { map[n.id] = n; ch[n.id] = []; }
+  for (const n of nodes) {
+    if (n.parent_id && map[n.parent_id]) ch[n.parent_id].push(n.id);
+    else roots.push(n.id);
+  }
+  return { map, ch, roots };
+}
+
+function computeLayout(nodes) {
+  if (!nodes.length) return {};
+  const { map, ch, roots } = buildTree(nodes);
+
+  // BFS depths
+  const depth = {};
+  const q = [...roots];
+  for (const r of roots) depth[r] = 0;
+  while (q.length) {
+    const id = q.shift();
+    for (const c of ch[id]) { depth[c] = depth[id] + 1; q.push(c); }
+  }
+
+  // Post-order x assignment
+  const xpos = {};
+  let leaf = 0;
+  function assignX(id) {
+    const kids = ch[id];
+    if (!kids.length) { xpos[id] = leaf++; return; }
+    for (const c of kids) assignX(c);
+    xpos[id] = (xpos[kids[0]] + xpos[kids[kids.length - 1]]) / 2;
+  }
+  for (const r of roots) assignX(r);
+
+  const pos = {};
+  for (const n of nodes) {
+    pos[n.id] = { x: xpos[n.id] * STRIDE_X, y: depth[n.id] * STRIDE_Y };
+  }
+  return pos;
+}
+
+/* ===========================================================
+   TIME-SORTED (GIT-STYLE) LAYOUT
+   Vertical axis = creation time order (equal spacing).
+   Horizontal axis = branch lanes (like git log --graph).
+   =========================================================== */
+function computeTimeLayout(nodes) {
+  if (!nodes.length) return {};
+
+  // Sort nodes by creation time (parents always precede children)
+  const sorted = [...nodes].sort(
+    (a, b) => new Date(a.created_at) - new Date(b.created_at)
+  );
+
+  const { map, ch } = buildTree(nodes);
+
+  // Identify the "main continuation" of each node:
+  // the first-created child inherits the parent's lane.
+  const firstChild = {}; // parentId → childId (earliest by time)
+  for (const n of nodes) {
+    if (!n.parent_id || !map[n.parent_id]) continue;
+    const pid = n.parent_id;
+    if (
+      !firstChild[pid] ||
+      new Date(n.created_at) < new Date(map[firstChild[pid]].created_at)
+    ) {
+      firstChild[pid] = n.id;
+    }
+  }
+
+  // Assign Y: equal spacing in time-sorted order
+  const yIdx = {};
+  sorted.forEach((n, i) => { yIdx[n.id] = i; });
+
+  // Assign lanes (X columns).
+  // A lane is freed when its occupant is a leaf (no children).
+  const nodeLane = {};
+  const laneUsed = []; // index → boolean
+
+  function allocLane() {
+    const free = laneUsed.indexOf(false);
+    if (free >= 0) { laneUsed[free] = true; return free; }
+    laneUsed.push(true);
+    return laneUsed.length - 1;
+  }
+  function freeLane(l) { laneUsed[l] = false; }
+
+  for (const node of sorted) {
+    const hasParent = node.parent_id && map[node.parent_id];
+    if (!hasParent) {
+      // Root: allocate a fresh lane
+      nodeLane[node.id] = allocLane();
+    } else if (firstChild[node.parent_id] === node.id) {
+      // Main continuation: inherit parent's lane
+      nodeLane[node.id] = nodeLane[node.parent_id];
+    } else {
+      // Branch: new lane
+      nodeLane[node.id] = allocLane();
+    }
+    // Free lane if this node is a leaf
+    if ((ch[node.id] || []).length === 0) {
+      freeLane(nodeLane[node.id]);
+    }
+  }
+
+  const pos = {};
+  for (const node of nodes) {
+    pos[node.id] = {
+      x: nodeLane[node.id] * STRIDE_X,
+      y: yIdx[node.id] * STRIDE_Y,
+    };
+  }
+  return pos;
+}
+
+/* -----------------------------------------------------------
+   Direction flip: swap top↔bottom by mirroring Y coordinates
+   ----------------------------------------------------------- */
+function applyDirection(pos, dir) {
+  if (dir !== 'bottom-up' || !Object.keys(pos).length) return pos;
+
+  let maxY = 0;
+  for (const p of Object.values(pos)) maxY = Math.max(maxY, p.y);
+
+  const flipped = {};
+  for (const [id, p] of Object.entries(pos)) {
+    flipped[id] = { x: p.x, y: maxY - p.y };
+  }
+  return flipped;
+}
+
+/* ===========================================================
+   ACTIVE PATH
+   =========================================================== */
+function pathTo(nodeId) {
+  const path = [];
+  let cur = nodeId;
+  while (cur) {
+    const n = S.nodes[cur];
+    if (!n) break;
+    path.unshift(n);
+    cur = n.parent_id;
+  }
+  return path;
+}
+
+/* ===========================================================
+   SVG HELPERS
+   =========================================================== */
+function svgEl(tag, attrs) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+function truncate(s, n = 55) {
+  if (!s) return '';
+  const flat = s.replace(/\s+/g, ' ');
+  return flat.length > n ? flat.slice(0, n - 1) + '…' : flat;
+}
+
+function roughTokens(text) {
+  return Math.ceil((text || '').length / 3);
+}
+
+/* ===========================================================
+   RENDER TREE
+   =========================================================== */
+function renderTree() {
+  const nodes = Object.values(S.nodes);
+  const emptyEl = document.getElementById('tree-empty');
+  const svgEl2 = document.getElementById('tree-svg');
+  if (!nodes.length) { emptyEl.style.display = 'flex'; svgEl2.style.display = 'none'; return; }
+  emptyEl.style.display = 'none'; svgEl2.style.display = 'block';
+
+  const rawPos = S.layoutMode === 'time'
+    ? computeTimeLayout(nodes)
+    : computeLayout(nodes);
+  const pos = applyDirection(rawPos, S.treeDir);
+  const { ch } = buildTree(nodes);
+  const activePath = new Set(pathTo(S.selId).map(n => n.id));
+
+  // SVG size
+  let maxX = 0, maxY = 0;
+  for (const p of Object.values(pos)) {
+    maxX = Math.max(maxX, p.x + NW);
+    maxY = Math.max(maxY, p.y + NH);
+  }
+  const pad = 40;
+  const W = (maxX + pad * 2) * S.zoom + 24;
+  const H = (maxY + pad * 2) * S.zoom + 24;
+  const svg = document.getElementById('tree-svg');
+  svg.setAttribute('width',  Math.max(W, 300));
+  svg.setAttribute('height', Math.max(H, 200));
+  document.getElementById('tc').setAttribute('transform',
+    `translate(24,24) scale(${S.zoom})`);
+
+  // Edges
+  const edgesG = document.getElementById('edges');
+  edgesG.innerHTML = '';
+  for (const node of nodes) {
+    for (const cid of (ch[node.id] || [])) {
+      const p = pos[node.id], c = pos[cid];
+      if (!p || !c) continue;
+      const px = p.x + NW / 2;
+      const cx = c.x + NW / 2;
+      // In bottom-up the parent rect sits below the child rect,
+      // so connect from the top of the parent to the bottom of the child.
+      const isBottomUp = S.treeDir === 'bottom-up';
+      const py = isBottomUp ? p.y        : p.y + NH;
+      const cy = isBottomUp ? c.y + NH   : c.y;
+      const my = (py + cy) / 2;
+      const onPath = activePath.has(node.id) && activePath.has(cid);
+      edgesG.appendChild(svgEl('path', {
+        d: `M${px} ${py} C${px} ${my},${cx} ${my},${cx} ${cy}`,
+        class: 'edge-line' + (onPath ? ' edge-on-path' : ''),
+        stroke: onPath ? '#4cc9f0' : '#1e2d3d',
+        'stroke-width': onPath ? 2.5 : 1.5,
+        fill: 'none',
+      }));
+    }
+  }
+
+  // Nodes
+  const nodesG = document.getElementById('nodes-g');
+  nodesG.innerHTML = '';
+  for (const node of nodes) {
+    const p = pos[node.id]; if (!p) continue;
+    const cfg = TYPE_CFG[node.type] || TYPE_CFG.user;
+    const isSel = node.id === S.selId;
+    const onPath = activePath.has(node.id);
+    const disabled = !node.enabled;
+
+    const g = svgEl('g', {
+      transform: `translate(${p.x},${p.y})`,
+      'data-id': node.id,
+      class: 'n-group',
+      style: 'cursor:pointer',
+    });
+
+    // background rect
+    g.appendChild(svgEl('rect', {
+      width: NW, height: NH, rx: 8,
+      fill: cfg.fill,
+      stroke: isSel ? '#ffffff' : cfg.stroke,
+      'stroke-width': isSel ? 3 : onPath ? 2 : 1.5,
+      opacity: disabled ? 0.35 : 1,
+      style: isSel ? `filter:drop-shadow(0 0 6px ${cfg.stroke})` : '',
+    }));
+
+    // type badge
+    const badge = svgEl('text', {
+      x: 7, y: 15,
+      'font-size': 9, 'font-weight': 'bold',
+      fill: cfg.stroke, 'font-family': 'monospace',
+    });
+    badge.textContent = cfg.label;
+    g.appendChild(badge);
+
+    // token count top-right
+    const tok = roughTokens(node.content);
+    const tokT = svgEl('text', {
+      x: NW - 6, y: 15,
+      'font-size': 9, fill: '#546474', 'text-anchor': 'end',
+    });
+    tokT.textContent = `${tok}tok`;
+    g.appendChild(tokT);
+
+    // disabled badge
+    if (disabled) {
+      const dis = svgEl('text', {
+        x: NW / 2, y: 15,
+        'font-size': 9, fill: '#a05050', 'text-anchor': 'middle',
+      });
+      dis.textContent = '○無効';
+      g.appendChild(dis);
+    }
+
+    // content lines (max 3 lines of ~26 chars each)
+    const lines = wrapText(truncate(node.content, 80), 26).slice(0, 3);
+    lines.forEach((line, i) => {
+      const t = svgEl('text', {
+        x: 7, y: 30 + i * 14,
+        'font-size': 11, fill: disabled ? '#4a5a6a' : '#b8c8d8',
+        'font-family': 'system-ui,sans-serif',
+      });
+      t.textContent = line;
+      g.appendChild(t);
+    });
+
+    g.addEventListener('click', e => { e.stopPropagation(); selectNode(node.id); });
+    g.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); showCtxMenu(e.clientX, e.clientY, node.id); });
+    nodesG.appendChild(g);
+  }
+
+  document.getElementById('tree-info').textContent = `${nodes.length} ノード`;
+}
+
+function wrapText(text, cols) {
+  const lines = [];
+  for (let i = 0; i < text.length; i += cols) lines.push(text.slice(i, i + cols));
+  return lines;
+}
+
+/* ===========================================================
+   NODE SELECTION & CHAT PANEL
+   =========================================================== */
+async function selectNode(id) {
+  S.selId = id;
+  renderTree();
+  renderChat();
+  await refreshCtxMonitor();
+  checkBanner();
+}
+
+function renderChat() {
+  const panel = document.getElementById('chat-path');
+  const emptyEl = document.getElementById('chat-empty');
+
+  // Remove old messages
+  panel.querySelectorAll('.msg-wrap').forEach(e => e.remove());
+
+  if (!S.selId) { emptyEl.style.display = 'flex'; return; }
+  emptyEl.style.display = 'none';
+
+  const path = pathTo(S.selId);
+  for (const node of path) {
+    const wrap = document.createElement('div');
+    wrap.className = 'msg-wrap';
+    wrap.dataset.id = node.id;
+
+    const msg = document.createElement('div');
+    msg.className = `msg ${node.type}${node.enabled ? '' : ' disabled'}`;
+
+    const hdr = document.createElement('div');
+    hdr.className = 'msg-header';
+    const labels = { system: '⚙ システム', user: '👤 ユーザー', assistant: '🤖 アシスタント', summary: '📝 要約' };
+    hdr.innerHTML = `<span>${labels[node.type] || node.type}</span>`;
+
+    const tBtn = document.createElement('button');
+    tBtn.className = 'msg-toggle';
+    tBtn.textContent = node.enabled ? '✓ 有効' : '✗ 無効';
+    tBtn.onclick = () => toggleEnabled(node.id);
+    hdr.appendChild(tBtn);
+
+    const content = document.createElement('div');
+    content.className = 'msg-content';
+    content.textContent = node.content;
+
+    msg.appendChild(hdr);
+    msg.appendChild(content);
+    wrap.appendChild(msg);
+    panel.appendChild(wrap);
+  }
+  panel.scrollTop = panel.scrollHeight;
+}
+
+async function refreshCtxMonitor() {
+  if (!S.selId) return;
+  try {
+    const d = await GET(`/nodes/${S.selId}/path`);
+    const ctxW = parseInt(S.settings.context_window || 128000);
+    const pct = Math.min(d.usage_pct, 100);
+    document.getElementById('ctx-label').textContent =
+      `コンテキスト: ${d.total_tokens.toLocaleString()} / ${(ctxW/1000).toFixed(0)}K トークン (${pct.toFixed(1)}%)`;
+    const fill = document.getElementById('ctx-fill');
+    fill.style.width = `${pct}%`;
+    fill.className = 'ctx-fill' + (pct > 90 ? ' danger' : pct > 70 ? ' warn' : '');
+  } catch (_) {}
+}
+
+function checkBanner() {
+  if (S.bannerDismissed) return;
+  const fill = document.getElementById('ctx-fill');
+  const pct = parseFloat(fill.style.width || 0);
+  const thr = parseFloat(S.settings.summarize_threshold || 0.7) * 100;
+  const banner = document.getElementById('summary-banner');
+  if (pct >= thr && S.selId) banner.classList.add('visible');
+  else banner.classList.remove('visible');
+}
+
+async function toggleEnabled(nodeId) {
+  const n = S.nodes[nodeId]; if (!n) return;
+  const upd = await PUT(`/nodes/${nodeId}`, { enabled: !n.enabled });
+  S.nodes[nodeId] = { ...n, enabled: upd.enabled };
+  renderTree(); renderChat();
+  await refreshCtxMonitor(); checkBanner();
+}
+
+/* ===========================================================
+   SEND / AI CALL
+   =========================================================== */
+async function sendMessage() {
+  if (S.streaming) return;
+  const inp = document.getElementById('chat-input');
+  const text = inp.value.trim();
+  if (!text || !S.convId) return;
+  inp.value = '';
+
+  // Create user node
+  const uNode = await POST('/nodes', {
+    conversation_id: S.convId,
+    parent_id: S.selId,
+    type: 'user',
+    content: text,
+  });
+  S.nodes[uNode.id] = uNode;
+  S.selId = uNode.id;
+  renderTree(); renderChat();
+
+  await callAI(uNode.id);
+}
+
+async function callAI(parentId) {
+  if (S.streaming) return;
+  S.streaming = true;
+  setBusy(true);
+
+  // streaming placeholder
+  const panel = document.getElementById('chat-path');
+  const wrap = document.createElement('div');
+  wrap.className = 'msg-wrap'; wrap.id = 'stream-wrap';
+  const msg = document.createElement('div');
+  msg.className = 'msg assistant';
+  msg.innerHTML = `<div class="msg-header"><span>🤖 アシスタント</span> <span class="dot-streaming"></span></div><div class="msg-content" id="stream-content"></div>`;
+  wrap.appendChild(msg); panel.appendChild(wrap);
+  panel.scrollTop = panel.scrollHeight;
+
+  const contentEl = document.getElementById('stream-content');
+
+  try {
+    const resp = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ node_id: parentId }),
+    });
+    if (!resp.ok) {
+      contentEl.textContent = `エラー: ${await resp.text()}`;
+      S.streaming = false; setBusy(false); return;
+    }
+
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '', newId = null;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n'); buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        try {
+          const d = JSON.parse(line.slice(6));
+          if (d.error) { contentEl.textContent = `エラー: ${d.error}`; }
+          else if (d.delta) { contentEl.textContent += d.delta; panel.scrollTop = panel.scrollHeight; }
+          else if (d.done && d.node_id) { newId = d.node_id; }
+        } catch (_) {}
+      }
+    }
+
+    if (newId) {
+      await loadConv(S.convId, false);
+      S.selId = newId;
+      renderTree(); renderChat();
+      await refreshCtxMonitor(); checkBanner();
+    }
+  } catch (e) {
+    contentEl.textContent = `エラー: ${e.message}`;
+  }
+
+  document.getElementById('stream-wrap')?.remove();
+  S.streaming = false; setBusy(false);
+}
+
+async function regenerate() {
+  if (S.streaming || !S.selId) return;
+  const n = S.nodes[S.selId]; if (!n) return;
+  if (n.type === 'assistant') {
+    await callAI(n.parent_id);
+  } else if (n.type === 'user') {
+    await callAI(S.selId);
+  }
+}
+
+function setBusy(b) {
+  document.getElementById('btn-send').disabled = b;
+  document.getElementById('btn-regen').disabled = b;
+}
+
+/* ===========================================================
+   SYSTEM PROMPT INSERT
+   =========================================================== */
+async function insertSystem() {
+  const inp = document.getElementById('chat-input');
+  const text = inp.value.trim();
+  if (!text || !S.convId) {
+    inp.placeholder = 'システムプロンプトを入力してください…';
+    inp.focus();
+    return;
+  }
+  const n = await POST('/nodes', {
+    conversation_id: S.convId,
+    parent_id: S.selId,
+    type: 'system',
+    content: text,
+  });
+  S.nodes[n.id] = n;
+  S.selId = n.id;
+  inp.value = '';
+  renderTree(); renderChat();
+}
+
+/* ===========================================================
+   SUMMARIZE
+   =========================================================== */
+async function manualSummarize() {
+  const path = pathTo(S.selId);
+  if (path.length < 2) { alert('要約には少なくとも2ノードが必要です。'); return; }
+  if (!confirm(`現在のパス (${path.length} ノード) を AI で要約しますか？`)) return;
+
+  try {
+    const res = await POST('/summarize', {
+      node_ids: path.map(n => n.id),
+      conversation_id: S.convId,
+    });
+    const parentId = path[0].parent_id ?? null;
+    const sn = await POST('/nodes', {
+      conversation_id: S.convId,
+      parent_id: parentId,
+      type: 'summary',
+      content: res.summary,
+    });
+    S.nodes[sn.id] = sn;
+    S.selId = sn.id;
+    S.bannerDismissed = false;
+    renderTree(); renderChat();
+    await refreshCtxMonitor(); checkBanner();
+    alert('要約ノードが作成されました。');
+  } catch (e) {
+    alert(`要約エラー: ${e.message}`);
+  }
+}
+
+/* ===========================================================
+   CONTEXT MENU
+   =========================================================== */
+let ctxId = null;
+
+function showCtxMenu(x, y, id) {
+  ctxId = id;
+  const menu = document.getElementById('ctx-menu');
+  menu.style.left = `${Math.min(x, window.innerWidth - 200)}px`;
+  menu.style.top  = `${Math.min(y, window.innerHeight - 220)}px`;
+  menu.classList.remove('hidden');
+  const n = S.nodes[id];
+  if (n) document.getElementById('ctx-toggle').textContent = n.enabled ? '○ 無効化' : '● 有効化';
+}
+
+function hideCtxMenu() { document.getElementById('ctx-menu').classList.add('hidden'); ctxId = null; }
+
+/* ===========================================================
+   BRANCH MODAL
+   =========================================================== */
+let branchParentId = null;
+
+function openBranchModal(nodeId) {
+  const n = S.nodes[nodeId]; if (!n) return;
+  branchParentId = n.parent_id;
+  document.getElementById('branch-content').value = n.content;
+  document.getElementById('branch-type').value = n.type;
+  document.getElementById('modal-branch').classList.remove('hidden');
+  setTimeout(() => document.getElementById('branch-content').focus(), 50);
+}
+
+async function createBranch() {
+  const content = document.getElementById('branch-content').value.trim();
+  const type    = document.getElementById('branch-type').value;
+  if (!content) return;
+  const n = await POST('/nodes', {
+    conversation_id: S.convId,
+    parent_id: branchParentId,
+    type,
+    content,
+  });
+  S.nodes[n.id] = n;
+  document.getElementById('modal-branch').classList.add('hidden');
+  await selectNode(n.id);
+}
+
+/* ===========================================================
+   EDIT MODAL
+   =========================================================== */
+let editId = null;
+
+function openEditModal(id) {
+  editId = id;
+  const n = S.nodes[id]; if (!n) return;
+  document.getElementById('edit-content').value = n.content;
+  const labels = { system: 'システムプロンプト', user: 'ユーザーメッセージ', assistant: 'アシスタントメッセージ', summary: '要約' };
+  document.getElementById('edit-type-label').textContent = labels[n.type] || '内容';
+  document.getElementById('modal-edit').classList.remove('hidden');
+  setTimeout(() => document.getElementById('edit-content').focus(), 50);
+}
+
+async function saveEdit() {
+  if (!editId) return;
+  const content = document.getElementById('edit-content').value;
+  const upd = await PUT(`/nodes/${editId}`, { content });
+  S.nodes[editId] = { ...S.nodes[editId], content: upd.content };
+  document.getElementById('modal-edit').classList.add('hidden');
+  renderTree(); if (S.selId) renderChat();
+}
+
+/* ===========================================================
+   CONVERSATIONS
+   =========================================================== */
+async function loadConvList() {
+  S.convs = await GET('/conversations');
+  const sel = document.getElementById('conv-select');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">会話を選択…</option>';
+  for (const c of S.convs) {
+    const o = document.createElement('option');
+    o.value = c.id; o.textContent = c.name;
+    if (c.id === S.convId) o.selected = true;
+    sel.appendChild(o);
+  }
+  if (prev) sel.value = prev;
+}
+
+async function loadConv(id, resetSel = true) {
+  if (!id) { S.convId = null; S.nodes = {}; if (resetSel) S.selId = null; renderTree(); renderChat(); return; }
+  const data = await GET(`/conversations/${id}`);
+  S.convId = id; S.nodes = {};
+  for (const n of data.nodes) S.nodes[n.id] = n;
+  if (resetSel) S.selId = deepLeaf(data.nodes);
+  renderTree(); renderChat();
+  await refreshCtxMonitor(); checkBanner();
+}
+
+function deepLeaf(nodes) {
+  if (!nodes.length) return null;
+  const parentIds = new Set(nodes.filter(n => n.parent_id).map(n => n.parent_id));
+  const leaves = nodes.filter(n => !parentIds.has(n.id));
+  if (!leaves.length) return nodes[nodes.length - 1].id;
+  // pick latest leaf
+  return leaves.reduce((a, b) => a.created_at > b.created_at ? a : b).id;
+}
+
+/* ===========================================================
+   SETTINGS
+   =========================================================== */
+async function loadSettings() {
+  S.settings = await GET('/settings');
+}
+
+function openSettings() {
+  const s = S.settings;
+  document.getElementById('s-provider').value = s.ai_provider || 'openai';
+  document.getElementById('s-url').value   = s.api_base_url || '';
+  document.getElementById('s-key').value   = '';
+  document.getElementById('s-key').placeholder = s.api_key_set ? '(設定済み — 変更する場合のみ入力)' : 'sk-…';
+  document.getElementById('s-model').value = s.model || '';
+  document.getElementById('s-ctx').value   = s.context_window || '128000';
+  document.getElementById('s-thr').value   = s.summarize_threshold || '0.7';
+  syncProviderFields();
+  document.getElementById('modal-settings').classList.remove('hidden');
+}
+
+function syncProviderFields() {
+  const p = document.getElementById('s-provider').value;
+  document.getElementById('s-key-row').style.display = p === 'ollama' ? 'none' : '';
+  const urlInp = document.getElementById('s-url');
+  if (p === 'ollama' && (!urlInp.value || urlInp.value.includes('openai.com'))) urlInp.value = 'http://localhost:11434';
+  if (p === 'openai' && (!urlInp.value || urlInp.value.includes('localhost'))) urlInp.value = 'https://api.openai.com/v1';
+}
+
+async function saveSettings() {
+  const upd = {
+    ai_provider:        document.getElementById('s-provider').value,
+    api_base_url:       document.getElementById('s-url').value,
+    model:              document.getElementById('s-model').value,
+    context_window:     document.getElementById('s-ctx').value,
+    summarize_threshold: document.getElementById('s-thr').value,
+  };
+  const key = document.getElementById('s-key').value;
+  if (key) upd.api_key = key;
+  await PUT('/settings', upd);
+  await loadSettings();
+  document.getElementById('modal-settings').classList.add('hidden');
+}
+
+/* ===========================================================
+   NEW CONV MODAL
+   =========================================================== */
+function openNewConv() {
+  const d = new Date().toLocaleDateString('ja-JP');
+  document.getElementById('nc-name').value = `会話 ${d}`;
+  document.getElementById('nc-sys').value  = '';
+  document.getElementById('modal-new').classList.remove('hidden');
+  setTimeout(() => document.getElementById('nc-name').focus(), 50);
+}
+
+async function createConv() {
+  const name = document.getElementById('nc-name').value.trim() || '新しい会話';
+  const sys  = document.getElementById('nc-sys').value.trim();
+  const conv = await POST('/conversations', { name });
+  S.convId = conv.id; S.nodes = {}; S.selId = null;
+  if (sys) {
+    const sn = await POST('/nodes', { conversation_id: conv.id, parent_id: null, type: 'system', content: sys });
+    S.nodes[sn.id] = sn; S.selId = sn.id;
+  }
+  document.getElementById('modal-new').classList.add('hidden');
+  await loadConvList();
+  document.getElementById('conv-select').value = conv.id;
+  renderTree(); renderChat();
+  await refreshCtxMonitor();
+}
+
+/* ===========================================================
+   ZOOM / PAN
+   =========================================================== */
+function zoom(factor) { S.zoom = Math.max(0.25, Math.min(S.zoom * factor, 3.5)); renderTree(); }
+
+function zoomFit() {
+  const nodes = Object.values(S.nodes);
+  if (!nodes.length) { S.zoom = 1; renderTree(); return; }
+  const rawPos = S.layoutMode === 'time' ? computeTimeLayout(nodes) : computeLayout(nodes);
+  const pos = applyDirection(rawPos, S.treeDir);
+  let mx = 0, my = 0;
+  for (const p of Object.values(pos)) { mx = Math.max(mx, p.x + NW); my = Math.max(my, p.y + NH); }
+  const cont = document.getElementById('tree-container');
+  const zx = (cont.clientWidth  - 80) / (mx || 1);
+  const zy = (cont.clientHeight - 80) / (my || 1);
+  S.zoom = Math.min(zx, zy, 2.5);
+  renderTree();
+}
+
+// Mouse-wheel zoom
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('tree-container').addEventListener('wheel', e => {
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoom(e.deltaY < 0 ? 1.12 : 1/1.12); }
+  }, { passive: false });
+});
+
+/* ===========================================================
+   RESIZER
+   =========================================================== */
+function initResizer() {
+  const res = document.getElementById('resizer');
+  const tp  = document.getElementById('tree-panel');
+  let dragging = false, startX, startW;
+  res.addEventListener('mousedown', e => {
+    dragging = true; startX = e.clientX; startW = tp.offsetWidth;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    res.classList.add('active');
+  });
+  document.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    const w = Math.max(220, Math.min(startW + e.clientX - startX, window.innerWidth - 300));
+    tp.style.flex = `0 0 ${w}px`;
+  });
+  document.addEventListener('mouseup', () => {
+    dragging = false;
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+    res.classList.remove('active');
+  });
+}
+
+/* ===========================================================
+   INIT & EVENT WIRING
+   =========================================================== */
+document.addEventListener('DOMContentLoaded', async () => {
+  await loadSettings();
+  await loadConvList();
+  renderTree(); renderChat();
+  initResizer();
+
+  /* --- Conversations --- */
+  document.getElementById('btn-new-conv').onclick       = openNewConv;
+  document.getElementById('btn-new-conv-empty').onclick = openNewConv;
+  document.getElementById('btn-nc-cancel').onclick  = () => document.getElementById('modal-new').classList.add('hidden');
+  document.getElementById('btn-nc-create').onclick  = createConv;
+  document.getElementById('nc-name').addEventListener('keydown', e => { if (e.key === 'Enter') createConv(); });
+
+  document.getElementById('conv-select').onchange = async e => { await loadConv(e.target.value); };
+
+  document.getElementById('btn-del-conv').onclick = async () => {
+    if (!S.convId) return;
+    const c = S.convs.find(x => x.id === S.convId);
+    if (!confirm(`「${c?.name || '会話'}」を削除しますか？`)) return;
+    await DEL(`/conversations/${S.convId}`);
+    S.convId = null; S.nodes = {}; S.selId = null;
+    await loadConvList(); renderTree(); renderChat();
+    document.getElementById('ctx-label').textContent = 'コンテキスト未使用';
+    document.getElementById('ctx-fill').style.width = '0';
+  };
+
+  /* --- Settings --- */
+  document.getElementById('btn-settings').onclick    = openSettings;
+  document.getElementById('btn-s-cancel').onclick    = () => document.getElementById('modal-settings').classList.add('hidden');
+  document.getElementById('btn-s-save').onclick      = saveSettings;
+  document.getElementById('s-provider').onchange     = syncProviderFields;
+
+  /* --- Chat --- */
+  document.getElementById('chat-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); sendMessage(); }
+  });
+  document.getElementById('btn-send').onclick  = sendMessage;
+  document.getElementById('btn-sys').onclick   = insertSystem;
+  document.getElementById('btn-regen').onclick = regenerate;
+  document.getElementById('btn-sum').onclick   = manualSummarize;
+
+  /* --- Zoom --- */
+  document.getElementById('btn-zi').onclick = () => zoom(1.2);
+  document.getElementById('btn-zo').onclick = () => zoom(1/1.2);
+  document.getElementById('btn-zf').onclick = zoomFit;
+
+  /* --- Layout & direction selects --- */
+  document.getElementById('layout-select').onchange = e => {
+    S.layoutMode = e.target.value;
+    renderTree();
+  };
+  document.getElementById('dir-select').onchange = e => {
+    S.treeDir = e.target.value;
+    renderTree();
+  };
+
+  /* --- Summary banner --- */
+  document.getElementById('btn-banner-summarize').onclick = async () => {
+    document.getElementById('summary-banner').classList.remove('visible');
+    await manualSummarize();
+  };
+  document.getElementById('btn-banner-dismiss').onclick = () => {
+    S.bannerDismissed = true;
+    document.getElementById('summary-banner').classList.remove('visible');
+  };
+
+  /* --- Context menu --- */
+  document.addEventListener('click',       hideCtxMenu);
+  document.addEventListener('contextmenu', e => { if (!e.target.closest('.n-group')) hideCtxMenu(); });
+
+  document.getElementById('ctx-select').onclick = async () => { const id = ctxId; hideCtxMenu(); if (id) await selectNode(id); };
+
+  document.getElementById('ctx-edit').onclick = () => { const id = ctxId; hideCtxMenu(); if (id) openEditModal(id); };
+
+  document.getElementById('ctx-toggle').onclick = async () => { const id = ctxId; hideCtxMenu(); if (id) await toggleEnabled(id); };
+
+  document.getElementById('ctx-branch').onclick = () => { const id = ctxId; hideCtxMenu(); if (id) openBranchModal(id); };
+
+  document.getElementById('ctx-summarize').onclick = async () => {
+    const id = ctxId; hideCtxMenu(); if (!id) return;
+    await selectNode(id); await manualSummarize();
+  };
+
+  document.getElementById('ctx-regen-from').onclick = async () => {
+    const id = ctxId; hideCtxMenu(); if (!id) return;
+    S.selId = id; await callAI(id);
+  };
+
+  document.getElementById('ctx-delete').onclick = async () => {
+    const id = ctxId; hideCtxMenu(); if (!id) return;
+    if (!confirm('このノードとその子孫を削除しますか？')) return;
+    const parentId = S.nodes[id]?.parent_id ?? null;
+    await DEL(`/nodes/${id}`);
+    if (S.selId === id || pathTo(S.selId).some(n => n.id === id)) S.selId = parentId;
+    await loadConv(S.convId, false);
+    if (S.selId && !S.nodes[S.selId]) S.selId = deepLeaf(Object.values(S.nodes));
+    renderTree(); renderChat();
+    await refreshCtxMonitor();
+  };
+
+  /* --- Edit modal --- */
+  document.getElementById('btn-edit-cancel').onclick = () => document.getElementById('modal-edit').classList.add('hidden');
+  document.getElementById('btn-edit-save').onclick   = saveEdit;
+
+  /* --- Branch modal --- */
+  document.getElementById('btn-branch-cancel').onclick = () => document.getElementById('modal-branch').classList.add('hidden');
+  document.getElementById('btn-branch-create').onclick  = createBranch;
+
+  /* --- Close modals on backdrop --- */
+  document.querySelectorAll('.modal').forEach(m => {
+    m.addEventListener('click', e => { if (e.target === m) m.classList.add('hidden'); });
+  });
+
+  /* --- Keyboard shortcuts --- */
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      document.querySelectorAll('.modal').forEach(m => m.classList.add('hidden'));
+      hideCtxMenu();
+    }
+  });
+});
+</script>
+</body>
+</html>
